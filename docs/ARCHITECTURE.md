@@ -155,3 +155,7 @@ Spectrum::compute(scratch, out) ──► windowed radix-2 FFT ──► one-sid
   zero-dependency radix-2 FFT reading the newest window from the ring. Not in the
   producer data flow; no threads; frequency axis from the ClockModel effective rate.
   Full per-call recompute; sliding-DFT/caching deferred.
+- **2026-07-04** — `RingBuffer` gained `read_scaled`/`envelope_scaled`: copy-out with a
+  per-channel gain into float buffers (single pass, no scratch). The ring stays a pure
+  int32 store; the gain (µV/count) is passed in per call, so it stays device-agnostic.
+  Backs the stream's `pull_uv`/`latest_uv`/`envelope_uv` µV views.

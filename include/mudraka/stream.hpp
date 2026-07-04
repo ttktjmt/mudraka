@@ -37,9 +37,19 @@ class MudrakaStream {
   // Latest-N helper over the primitive.
   PullResult latest(int32_t* const* dst, uint64_t n);
 
+  // µV views: same as pull/latest but written as float `count * scale[c]` (the derived
+  // physical-unit view). int32 counts remain the source of truth; scale comes from
+  // StreamProfile.scale (µV/count). Channels beyond the configured scale use gain 1.0.
+  PullResult pull_uv(uint64_t cursor, float* const* dst, uint64_t max);
+  PullResult latest_uv(float* const* dst, uint64_t n);
+
   // Min/max decimation over absolute [from, to) into `buckets` per-channel buckets.
   uint32_t envelope(uint64_t from, uint64_t to, uint32_t buckets, int32_t* const* mins,
                     int32_t* const* maxs);
+
+  // As envelope(), but buckets are float µV (count * scale[c]).
+  uint32_t envelope_uv(uint64_t from, uint64_t to, uint32_t buckets, float* const* mins,
+                       float* const* maxs);
 
   // --- frequency-domain view (consumer thread; opt-in via MudrakaConfig::spectrum) ---
   struct SpectrumResult {
@@ -76,6 +86,7 @@ class MudrakaStream {
   std::unique_ptr<Spectrum> spectrum_;         // null unless config.spectrum.enabled
   std::vector<int32_t> spec_scratch_;          // consumer-thread window buffer (channels * window_len)
   std::vector<int32_t*> spec_rows_;            // per-channel row pointers into spec_scratch_
+  std::vector<double> scale_uv_;               // per-channel µV/count gain, length == channels
 };
 
 }  // namespace mudraka

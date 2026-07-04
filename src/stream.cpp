@@ -24,6 +24,11 @@ MudrakaStream::MudrakaStream(MudrakaConfig config, std::unique_ptr<IDecoder> dec
       decoder_(std::move(decoder)),
       ring_(config_.profile.channels, ring_capacity(config_)),
       clock_(config_.profile.nominal_rate_hz, config_.enable_drift_correction) {
+  // Per-channel µV/count gain for the float views; pad short/absent scale with 1.0.
+  scale_uv_.assign(config_.profile.channels, 1.0);
+  for (std::size_t c = 0; c < scale_uv_.size() && c < config_.profile.scale.size(); ++c) {
+    scale_uv_[c] = config_.profile.scale[c];
+  }
   if (config_.spectrum.enabled) {
     auto sp = std::make_unique<Spectrum>(config_.spectrum, config_.profile.channels,
                                          config_.profile.scale);
@@ -79,9 +84,27 @@ MudrakaStream::PullResult MudrakaStream::latest(int32_t* const* dst, uint64_t n)
   return pull(cursor, dst, n);
 }
 
+MudrakaStream::PullResult MudrakaStream::pull_uv(uint64_t cursor, float* const* dst,
+                                                 uint64_t max) {
+  const RingBuffer::ReadResult rr = ring_.read_scaled(cursor, dst, max, scale_uv_.data());
+  stats_.total_overwritten += rr.lost;
+  return {rr.written, rr.next_cursor, rr.lost};
+}
+
+MudrakaStream::PullResult MudrakaStream::latest_uv(float* const* dst, uint64_t n) {
+  const uint64_t h = ring_.total_written();
+  const uint64_t cursor = h > n ? h - n : 0;
+  return pull_uv(cursor, dst, n);
+}
+
 uint32_t MudrakaStream::envelope(uint64_t from, uint64_t to, uint32_t buckets,
                                  int32_t* const* mins, int32_t* const* maxs) {
   return ring_.envelope(from, to, buckets, mins, maxs);
+}
+
+uint32_t MudrakaStream::envelope_uv(uint64_t from, uint64_t to, uint32_t buckets,
+                                    float* const* mins, float* const* maxs) {
+  return ring_.envelope_scaled(from, to, buckets, mins, maxs, scale_uv_.data());
 }
 
 MudrakaStream::SpectrumResult MudrakaStream::spectrum(float* const* out) {

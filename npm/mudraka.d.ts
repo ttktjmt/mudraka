@@ -41,6 +41,12 @@ export interface Stream {
    */
   pullInto(cursor: number, dstPtr: number, max: number): PullResult;
   /**
+   * µV view of {@link pullInto}: writes `count * scale` (µV) as float32 into a WASM-heap
+   * region at `dstPtr`, laid out channel-major as `channels * max` (read via `HEAPF32`).
+   * Seek `cursor` to `head() - N` for a latest-N µV window.
+   */
+  pullUvInto(cursor: number, dstPtr: number, max: number): PullResult;
+  /**
    * One-sided spectrum of the newest window into a WASM-heap region at `dstPtr`, laid out
    * channel-major as `channels * spectrumBins()` float32 (read via `HEAPF32`). On-demand:
    * computes nothing until called. Returns `bins: 0` if spectrum is disabled (see

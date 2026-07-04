@@ -110,6 +110,30 @@ PullResult pull(cursor, dst_u, dst_m, dst_r, max);
 bucket count M (≈ pixel columns), returns per-channel per-bucket `(min, max)` into
 caller-provided buffers. For waveform rendering without shipping every sample.
 
+### µV views: `pull_uv` / `latest_uv` / `envelope_uv` (decision 2026-07-04)
+
+Float, physical-unit (µV) counterparts of `pull`/`latest`/`envelope`. The ring stays a
+pure int32 store (counts are the source of truth); these apply the per-channel gain
+`count × StreamProfile.scale[c]` during copy-out (single pass, no scratch) and write
+`float32` into caller buffers — the same derived-view philosophy as the spectrum's
+`in_microvolts` and the docs' "µV is a derived view".
+
+```
+PullResult pull_uv (cursor, float* const* dst, max);   // = pull, but count*scale (µV)
+PullResult latest_uv(float* const* dst, n);
+uint32_t   envelope_uv(from, to, buckets, float* const* mins, float* const* maxs);
+```
+
+- **No extra configuration.** The conversion reuses the existing `StreamProfile.scale`
+  (µV/count, per-channel) — no new field. sEMG is zero-centered, so a pure gain (no
+  offset) is the correct model. Channels beyond the configured `scale` use gain 1.0.
+- **Accuracy caveat.** The default `scale = 0.035 µV/count` is a **provisional,
+  unverified seed** (`config.hpp`). These APIs faithfully return `count × scale`; whether
+  the µV is physically true depends on calibrating that constant — a data question, not
+  an API one. Swap the `scale` in config once a calibrated value is known.
+- **Bindings.** nanobind `pull_uv_into` / `latest_uv_into` / `envelope_uv_into` (float32
+  ndarrays); embind `pullUvInto` (float32 via `HEAPF32`).
+
 ## Exit: `spectrum` (frequency-domain view, opt-in)
 
 **Decision (2026-07-04): an opt-in, on-demand one-sided FFT egress, sibling to
@@ -202,6 +226,10 @@ hot-path locking and contradicts the SPSC plan; determinism and throughput win.
   bin_hz}`. Config = `SpectrumConfig` (enabled/window_len/window/output/in_microvolts) in
   the central `MudrakaConfig`. Frequency axis uses `estimated_rate_hz()`. Disabled by
   default. Also exposed `estimated_rate_hz()` / `spectrum_bins()`.
+- **2026-07-04** — Added float µV views `pull_uv` / `latest_uv` / `envelope_uv`
+  (`count × StreamProfile.scale[c]`), sibling to the int32 `pull`/`latest`/`envelope`. No
+  new config (reuses `scale`); counts remain the source of truth. Bindings: nanobind
+  `*_uv_into`, embind `pullUvInto`.
 - **2026-06-25** — Strict SPSC threading contract; mudraka spawns no threads; no
   hot-path locks; not reentrant (UB by contract); lifecycle ops require quiescence.
 - **2026-06-25** — `StreamProfile` is N-channel (Mudra default 3) with

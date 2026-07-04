@@ -109,6 +109,23 @@ NB_MODULE(_core, m) {
             return nb::make_tuple(pr.written, pr.next_cursor, pr.lost);
           },
           nb::arg("out"))
+      // µV views: drain/latest into a (channels, N) float32 array as count * scale.
+      .def(
+          "pull_uv_into",
+          [](MudrakaStream& s, uint64_t cursor, F32Array out) {
+            auto r = rows(out, s.channels());
+            auto pr = s.pull_uv(cursor, r.data(), out.shape(1));
+            return nb::make_tuple(pr.written, pr.next_cursor, pr.lost);
+          },
+          nb::arg("cursor"), nb::arg("out"))
+      .def(
+          "latest_uv_into",
+          [](MudrakaStream& s, F32Array out) {
+            auto r = rows(out, s.channels());
+            auto pr = s.latest_uv(r.data(), out.shape(1));
+            return nb::make_tuple(pr.written, pr.next_cursor, pr.lost);
+          },
+          nb::arg("out"))
       .def(
           "envelope_into",
           [](MudrakaStream& s, uint64_t from, uint64_t to, I32Array mins, I32Array maxs) {
@@ -116,6 +133,15 @@ NB_MODULE(_core, m) {
             auto rmax = rows(maxs, s.channels());
             return s.envelope(from, to, static_cast<uint32_t>(mins.shape(1)), rmin.data(),
                               rmax.data());
+          },
+          nb::arg("from"), nb::arg("to"), nb::arg("mins"), nb::arg("maxs"))
+      .def(
+          "envelope_uv_into",
+          [](MudrakaStream& s, uint64_t from, uint64_t to, F32Array mins, F32Array maxs) {
+            auto rmin = rows(mins, s.channels());
+            auto rmax = rows(maxs, s.channels());
+            return s.envelope_uv(from, to, static_cast<uint32_t>(mins.shape(1)), rmin.data(),
+                                 rmax.data());
           },
           nb::arg("from"), nb::arg("to"), nb::arg("mins"), nb::arg("maxs"))
       // one-sided spectrum of the newest window into a (channels, spectrum_bins) float32

@@ -52,6 +52,51 @@ TEST_CASE("feed a session, pull it back, check stats") {
   CHECK(pr.written == 256);
 }
 
+TEST_CASE("µV views scale int32 counts by per-channel scale") {
+  MudrakaConfig cfg;
+  cfg.profile.scale = {0.1, 0.5, 2.0};  // µV/count per channel
+  MudrakaStream stream(cfg, std::make_unique<MudraDecoder>());
+
+  const auto sess = fx::load("24bit_strong_contraction");
+  const auto snc = sess.snc_rx();
+  REQUIRE(!snc.empty());
+  for (const auto& f : snc) stream.feed(sess.payload(f), f.len, f.t_mono_ns / 1e9);
+
+  const uint64_t n = 128;
+  Dst3 counts(n);
+  auto pr_i = stream.latest(counts.p(), n);
+  REQUIRE(pr_i.written == n);
+
+  // Same window, µV view.
+  std::array<std::vector<float>, 3> uv;
+  std::array<float*, 3> uvp;
+  for (int c = 0; c < 3; ++c) {
+    uv[c].assign(n, 0.f);
+    uvp[c] = uv[c].data();
+  }
+  auto pr_f = stream.latest_uv(uvp.data(), n);
+  REQUIRE(pr_f.written == n);
+
+  const double scale[3] = {0.1, 0.5, 2.0};
+  for (int c = 0; c < 3; ++c)
+    for (uint64_t k = 0; k < n; ++k)
+      CHECK(uv[c][k] == doctest::Approx(counts.ch[c][k] * scale[c]));
+
+  // µV envelope brackets the µV samples in the newest bucket range.
+  std::array<std::vector<float>, 3> lo, hi;
+  std::array<float*, 3> lop, hip;
+  for (int c = 0; c < 3; ++c) {
+    lo[c].assign(4, 0.f);
+    hi[c].assign(4, 0.f);
+    lop[c] = lo[c].data();
+    hip[c] = hi[c].data();
+  }
+  const uint64_t h = stream.head();
+  auto nb = stream.envelope_uv(h - n, h, 4, lop.data(), hip.data());
+  REQUIRE(nb == 4);
+  for (int c = 0; c < 3; ++c) CHECK(lo[c][0] <= hi[c][0]);
+}
+
 TEST_CASE("ring overflow surfaces loss through the stream") {
   // Tiny ring (1 s @ a low nominal rate) so a long feed overflows.
   MudrakaConfig cfg;

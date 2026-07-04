@@ -44,6 +44,21 @@ class StreamWrap {
     return o;
   }
 
+  // µV view of pull: dst_ptr is a channel-major (channels * max) float32 region in the
+  // WASM heap (read via HEAPF32); samples are written as count * scale (µV).
+  val pull_uv_into(double cursor, double dst_ptr, double max) {
+    auto* base = reinterpret_cast<float*>(static_cast<uintptr_t>(dst_ptr));
+    const auto m = static_cast<uint64_t>(max);
+    std::vector<float*> rows(ch_);
+    for (uint32_t c = 0; c < ch_; ++c) rows[c] = base + static_cast<size_t>(c) * m;
+    auto pr = s_->pull_uv(static_cast<uint64_t>(cursor), rows.data(), m);
+    val o = val::object();
+    o.set("written", static_cast<double>(pr.written));
+    o.set("next_cursor", static_cast<double>(pr.next_cursor));
+    o.set("lost", static_cast<double>(pr.lost));
+    return o;
+  }
+
   // dst_ptr: pointer into the WASM heap to a channel-major (channels * spectrumBins())
   // float32 region (read via HEAPF32). Returns { bins, rate_hz, bin_hz }.
   val spectrum_into(double dst_ptr) {
@@ -107,6 +122,7 @@ EMSCRIPTEN_BINDINGS(mudraka) {
       .constructor<const MudrakaConfig&>()
       .function("feed", &StreamWrap::feed)
       .function("pullInto", &StreamWrap::pull_into)
+      .function("pullUvInto", &StreamWrap::pull_uv_into)
       .function("spectrumInto", &StreamWrap::spectrum_into)
       .function("spectrumBins", &StreamWrap::spectrum_bins)
       .function("head", &StreamWrap::head)
