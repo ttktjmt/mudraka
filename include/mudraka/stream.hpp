@@ -5,12 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "mudraka/clock_model.hpp"
 #include "mudraka/config.hpp"
 #include "mudraka/decoder.hpp"
 #include "mudraka/diagnostics.hpp"
 #include "mudraka/ring_buffer.hpp"
+#include "mudraka/spectrum.hpp"
 
 namespace mudraka {
 
@@ -39,10 +41,26 @@ class MudrakaStream {
   uint32_t envelope(uint64_t from, uint64_t to, uint32_t buckets, int32_t* const* mins,
                     int32_t* const* maxs);
 
+  // --- frequency-domain view (consumer thread; opt-in via MudrakaConfig::spectrum) ---
+  struct SpectrumResult {
+    uint32_t bins;     // one-sided bins written per channel (0 = disabled / not enough samples)
+    double rate_hz;    // effective sample rate used for the frequency axis
+    double bin_hz;     // bin spacing: bin k is centered at k * bin_hz
+  };
+  // On-demand: transform the newest `window_len` samples per channel into `out`
+  // (caller-provided, per-channel, each at least spectrum_bins() floats). Reads the
+  // ring like latest(); computes nothing until called. Returns bins==0 (and writes
+  // nothing) if spectrum is disabled or fewer than window_len samples exist yet.
+  SpectrumResult spectrum(float* const* out);
+  // Bins the caller must allocate per channel (window_len/2 + 1), or 0 if disabled.
+  uint32_t spectrum_bins() const { return spectrum_ ? spectrum_->bins() : 0; }
+
   Stats stats() const;
   uint64_t head() const { return ring_.total_written(); }
   uint32_t channels() const { return config_.profile.channels; }
   const MudrakaConfig& config() const { return config_; }
+  // Effective sample rate (Hz): ClockModel regression when drift-correcting, else nominal.
+  double estimated_rate_hz() const { return clock_.estimated_rate_hz(); }
 
   // Derived host-clock timestamp (seconds) for an absolute sample index.
   double timestamp(uint64_t sample_index) const { return clock_.timestamp(sample_index); }
@@ -55,6 +73,9 @@ class MudrakaStream {
   Stats stats_;
   bool have_last_dt_ = false;
   uint32_t last_device_time_us_ = 0;
+  std::unique_ptr<Spectrum> spectrum_;         // null unless config.spectrum.enabled
+  std::vector<int32_t> spec_scratch_;          // consumer-thread window buffer (channels * window_len)
+  std::vector<int32_t*> spec_rows_;            // per-channel row pointers into spec_scratch_
 };
 
 }  // namespace mudraka

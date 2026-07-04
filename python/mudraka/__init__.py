@@ -12,6 +12,24 @@ Thin wrapper over the nanobind extension `_core`. Example::
     out = np.empty((cfg.profile.channels, 4096), dtype=np.int32)
     written, next_cursor, lost = s.latest_into(out)   # zero-copy into `out`
 """
-from ._core import Config, Stats, Stream, StreamProfile, __version__
+from ._core import (
+    Config,
+    SpectrumConfig,
+    SpectrumOutput,
+    Stats,
+    Stream,
+    StreamProfile,
+    WindowFn,
+    __version__,
+)
 
-__all__ = ["Config", "Stats", "Stream", "StreamProfile", "__version__"]
+__all__ = [
+    "Config",
+    "SpectrumConfig",
+    "SpectrumOutput",
+    "Stats",
+    "Stream",
+    "StreamProfile",
+    "WindowFn",
+    "__version__",
+]

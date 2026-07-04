@@ -4,6 +4,7 @@
 // caller-provided (channels x N) int32 numpy arrays (C-contiguous, so each row is a
 // channel and dst[c] is contiguous). Native lifetime is RAII (GC'd Python object).
 #include <memory>
+#include <type_traits>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -18,15 +19,17 @@ using namespace mudraka;
 
 namespace {
 
-// Build per-channel row pointers into a C-contiguous (channels, N) int32 array.
+// Build per-channel row pointers into a C-contiguous (channels, N) array (int32 or float).
 template <typename Arr>
-std::vector<int32_t*> rows(Arr& a, uint32_t channels) {
-  std::vector<int32_t*> p(channels);
+auto rows(Arr& a, uint32_t channels) {
+  using T = std::remove_pointer_t<decltype(a.data())>;
+  std::vector<T*> p(channels);
   for (uint32_t c = 0; c < channels; ++c) p[c] = a.data() + static_cast<size_t>(c) * a.shape(1);
   return p;
 }
 
 using I32Array = nb::ndarray<int32_t, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+using F32Array = nb::ndarray<float, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
 
 }  // namespace
 
@@ -42,11 +45,30 @@ NB_MODULE(_core, m) {
       .def_rw("scale", &StreamProfile::scale)
       .def_rw("unit", &StreamProfile::unit);
 
+  nb::enum_<WindowFn>(m, "WindowFn")
+      .value("none", WindowFn::none)
+      .value("hann", WindowFn::hann)
+      .value("hamming", WindowFn::hamming);
+
+  nb::enum_<SpectrumOutput>(m, "SpectrumOutput")
+      .value("magnitude", SpectrumOutput::magnitude)
+      .value("power", SpectrumOutput::power)
+      .value("db", SpectrumOutput::db);
+
+  nb::class_<SpectrumConfig>(m, "SpectrumConfig")
+      .def(nb::init<>())
+      .def_rw("enabled", &SpectrumConfig::enabled)
+      .def_rw("window_len", &SpectrumConfig::window_len)
+      .def_rw("window", &SpectrumConfig::window)
+      .def_rw("output", &SpectrumConfig::output)
+      .def_rw("in_microvolts", &SpectrumConfig::in_microvolts);
+
   nb::class_<MudrakaConfig>(m, "Config")
       .def(nb::init<>())
       .def_rw("profile", &MudrakaConfig::profile)
       .def_rw("ring_seconds", &MudrakaConfig::ring_seconds)
-      .def_rw("enable_drift_correction", &MudrakaConfig::enable_drift_correction);
+      .def_rw("enable_drift_correction", &MudrakaConfig::enable_drift_correction)
+      .def_rw("spectrum", &MudrakaConfig::spectrum);
 
   nb::class_<Stats>(m, "Stats")
       .def_ro("total_written", &Stats::total_written)
@@ -96,6 +118,18 @@ NB_MODULE(_core, m) {
                               rmax.data());
           },
           nb::arg("from"), nb::arg("to"), nb::arg("mins"), nb::arg("maxs"))
+      // one-sided spectrum of the newest window into a (channels, spectrum_bins) float32
+      // array; returns (bins_written, rate_hz, bin_hz). bins==0 if disabled/underfilled.
+      .def(
+          "spectrum_into",
+          [](MudrakaStream& s, F32Array out) {
+            auto r = rows(out, s.channels());
+            auto sr = s.spectrum(r.data());
+            return nb::make_tuple(sr.bins, sr.rate_hz, sr.bin_hz);
+          },
+          nb::arg("out"))
+      .def("spectrum_bins", &MudrakaStream::spectrum_bins)
+      .def("estimated_rate_hz", &MudrakaStream::estimated_rate_hz)
       .def("stats", &MudrakaStream::stats)
       .def("head", &MudrakaStream::head)
       .def("channels", &MudrakaStream::channels)

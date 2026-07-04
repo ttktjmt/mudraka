@@ -20,6 +20,7 @@ add_library(mudraka_core
   src/mudra_decoder.cpp
   src/ring_buffer.cpp
   src/clock_model.cpp
+  src/spectrum.cpp
   src/stream.cpp)
 target_include_directories(mudraka_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(mudraka_core PUBLIC cxx_std_17)

@@ -18,6 +18,7 @@
 | `ClockModel` | Derives time from sample index (authority) + receive times. |
 | `StreamProfile` | ch count / nominal rate / sample width / per-channel scale / unit. |
 | `SampleSink` | Narrow write interface the decoder pushes decoded samples into. |
+| `Spectrum` | Opt-in, consumer-thread FFT view. Zero-dep radix-2 FFT with precomputed twiddle + window tables. Turns the newest int32 window into a one-sided float spectrum. Null unless `config.spectrum.enabled`. |
 
 `MudrakaStream` owns the `IDecoder` (pluggable), the `RingBuffer`, the
 `ClockModel`, and the `StreamProfile`. The decoder knows nothing about the buffer
@@ -102,7 +103,35 @@ uint64_t total_overwritten;  // cumulative samples overwritten before being pull
   keeps up and/or sizes the ring, and reads `total_overwritten` to detect gaps.
   mudraka offers no blocking mode.
 
+### The spectrum egress (decision 2026-07-04)
+
+`spectrum()` is a **consumer-thread, on-demand** egress — it does not sit in the data
+flow above. When called it reads the newest `window_len` samples from the ring into
+consumer-owned scratch (same overwrite-oldest read as `latest`), then `Spectrum`
+windows + transforms out of that scratch into caller float buffers:
+
+```
+spectrum(out)                                 ── consumer thread; nothing runs until called
+    │  ring_.read(head - window_len, scratch, window_len)   // int32 window, like latest()
+    ▼
+Spectrum::compute(scratch, out) ──► windowed radix-2 FFT ──► one-sided float bins (µV or counts)
+```
+
+- **No producer-side cost, no threads.** The FFT lives entirely on the consumer call;
+  `feed()` and the SPSC / no-threads contract are untouched. `Spectrum` holds mutable
+  scratch and is single-consumer only (same contract as `pull`/`envelope`).
+- **Zero dependency.** A ~40-line precomputed-twiddle radix-2 FFT — no kissfft/pocketfft,
+  so no WASM/wheel size hit. `window_len` is rounded down to a power of two.
+- **Frequency axis** uses `ClockModel::estimated_rate_hz()` (the effective rate), not the
+  device µs trailer (non-authoritative).
+
 ## Deferred (not built yet — no code-only work pending)
+- **Spectrum sliding/incremental FFT** — `spectrum()` recomputes the full FFT per call.
+  For a 512-pt × 3ch transform this is a few µs, negligible against a viewer's ~60 Hz
+  call rate, so per-call recompute ships as-is. Because consecutive windows overlap
+  heavily (the ring changes by only a few samples between calls), a sliding-DFT or a
+  head-indexed result cache could cut this further — add only if a profile shows it
+  matters (`src/spectrum.cpp`).
 - **RingBuffer concurrent-read overrun re-check** — current code assumes the consumer
   keeps up (fine for the streaming use). Harden only if a real lagging-reader race shows
   up (`src/ring_buffer.cpp`).
@@ -122,3 +151,7 @@ uint64_t total_overwritten;  // cumulative samples overwritten before being pull
 - **2026-06-25** — Channels are **N-parameterized** (`StreamProfile.channels`,
   Mudra default 3); `SampleSink::push(const int32_t*)` is N-aware; ring holds N SoA
   arrays. (Decoder still writes 3 for Mudra; hot-path cost ~unchanged.)
+- **2026-07-04** — `Spectrum` module added: opt-in, consumer-thread, on-demand
+  zero-dependency radix-2 FFT reading the newest window from the ring. Not in the
+  producer data flow; no threads; frequency axis from the ClockModel effective rate.
+  Full per-call recompute; sliding-DFT/caching deferred.

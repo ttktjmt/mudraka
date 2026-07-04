@@ -44,6 +44,22 @@ class StreamWrap {
     return o;
   }
 
+  // dst_ptr: pointer into the WASM heap to a channel-major (channels * spectrumBins())
+  // float32 region (read via HEAPF32). Returns { bins, rate_hz, bin_hz }.
+  val spectrum_into(double dst_ptr) {
+    auto* base = reinterpret_cast<float*>(static_cast<uintptr_t>(dst_ptr));
+    const uint32_t bins = s_->spectrum_bins();
+    std::vector<float*> rows(ch_);
+    for (uint32_t c = 0; c < ch_; ++c) rows[c] = base + static_cast<size_t>(c) * bins;
+    auto sr = s_->spectrum(rows.data());
+    val o = val::object();
+    o.set("bins", static_cast<double>(sr.bins));
+    o.set("rate_hz", sr.rate_hz);
+    o.set("bin_hz", sr.bin_hz);
+    return o;
+  }
+  double spectrum_bins() const { return static_cast<double>(s_->spectrum_bins()); }
+
   double head() const { return static_cast<double>(s_->head()); }
   double channels() const { return ch_; }
   double estimated_rate_hz() const { return s_->stats().estimated_rate_hz; }
@@ -69,16 +85,30 @@ MudrakaConfig make_config(uint32_t channels, double nominal_rate_hz, uint32_t ri
   return c;
 }
 
+// Opt into the frequency-domain view on an existing config. window/output are the
+// WindowFn / SpectrumOutput enum ordinals (0=none/magnitude, ...).
+void enable_spectrum(MudrakaConfig& c, uint32_t window_len, int window, int output,
+                     bool in_microvolts) {
+  c.spectrum.enabled = true;
+  c.spectrum.window_len = window_len;
+  c.spectrum.window = static_cast<WindowFn>(window);
+  c.spectrum.output = static_cast<SpectrumOutput>(output);
+  c.spectrum.in_microvolts = in_microvolts;
+}
+
 }  // namespace
 
 EMSCRIPTEN_BINDINGS(mudraka) {
   class_<MudrakaConfig>("Config").constructor<>();
   function("makeConfig", &make_config);
+  function("enableSpectrum", &enable_spectrum);
 
   class_<StreamWrap>("Stream")
       .constructor<const MudrakaConfig&>()
       .function("feed", &StreamWrap::feed)
       .function("pullInto", &StreamWrap::pull_into)
+      .function("spectrumInto", &StreamWrap::spectrum_into)
+      .function("spectrumBins", &StreamWrap::spectrum_bins)
       .function("head", &StreamWrap::head)
       .function("channels", &StreamWrap::channels)
       .function("estimatedRateHz", &StreamWrap::estimated_rate_hz)

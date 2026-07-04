@@ -11,6 +11,21 @@ export interface PullResult {
   lost: number;
 }
 
+/** Result of {@link Stream.spectrumInto}. */
+export interface SpectrumResult {
+  /** one-sided frequency bins written per channel (windowLen/2 + 1), 0 if disabled/underfilled */
+  bins: number;
+  /** effective sample rate (Hz) used for the frequency axis */
+  rate_hz: number;
+  /** bin spacing (Hz): bin k is centered at k * bin_hz */
+  bin_hz: number;
+}
+
+/** Analysis window taper (ordinals match the C++ `WindowFn`). */
+export const enum WindowFn { none = 0, hann = 1, hamming = 2 }
+/** Per-bin value form (ordinals match the C++ `SpectrumOutput`). */
+export const enum SpectrumOutput { magnitude = 0, power = 1, db = 2 }
+
 /** Opaque stream configuration. Free with {@link Config.delete} when done. */
 export interface Config {
   delete(): void;
@@ -25,6 +40,15 @@ export interface Stream {
    * as `channels * max` int32 (read via `HEAP32`). Up to `max` samples per channel.
    */
   pullInto(cursor: number, dstPtr: number, max: number): PullResult;
+  /**
+   * One-sided spectrum of the newest window into a WASM-heap region at `dstPtr`, laid out
+   * channel-major as `channels * spectrumBins()` float32 (read via `HEAPF32`). On-demand:
+   * computes nothing until called. Returns `bins: 0` if spectrum is disabled (see
+   * {@link MudrakaModule.enableSpectrum}) or fewer than `windowLen` samples exist yet.
+   */
+  spectrumInto(dstPtr: number): SpectrumResult;
+  /** Frequency bins written per channel by {@link spectrumInto} (0 if spectrum disabled). */
+  spectrumBins(): number;
   /** Total samples pushed per channel since start (the newest absolute cursor). */
   head(): number;
   channels(): number;
@@ -44,13 +68,26 @@ export interface Stream {
 export interface MudrakaModule {
   /** Build a config from channels, nominal sample rate (Hz), and ring-buffer seconds. */
   makeConfig(channels: number, nominalRateHz: number, ringSeconds: number): Config;
+  /**
+   * Opt into the frequency-domain view on an existing config (disabled by default).
+   * `windowLen` is rounded down to a power of two; `window`/`output` are {@link WindowFn} /
+   * {@link SpectrumOutput} ordinals; `inMicrovolts` scales bins to µV (else raw counts).
+   */
+  enableSpectrum(
+    config: Config,
+    windowLen: number,
+    window: WindowFn,
+    output: SpectrumOutput,
+    inMicrovolts: boolean,
+  ): void;
   Config: { new (): Config };
   Stream: { new (config: Config): Stream };
 
-  // Emscripten heap access (needed to allocate the pullInto destination).
+  // Emscripten heap access (needed to allocate the pullInto / spectrumInto destination).
   _malloc(size: number): number;
   _free(ptr: number): void;
   HEAP32: Int32Array;
+  HEAPF32: Float32Array;
   HEAPU8: Uint8Array;
 }
 
