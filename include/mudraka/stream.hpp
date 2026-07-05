@@ -69,8 +69,6 @@ class MudrakaStream {
   uint64_t head() const { return ring_.total_written(); }
   uint32_t channels() const { return config_.profile.channels; }
   const MudrakaConfig& config() const { return config_; }
-  // Effective sample rate (Hz): ClockModel regression when drift-correcting, else nominal.
-  double estimated_rate_hz() const { return clock_.estimated_rate_hz(); }
 
   // Derived host-clock timestamp (seconds) for an absolute sample index.
   double timestamp(uint64_t sample_index) const { return clock_.timestamp(sample_index); }

@@ -147,7 +147,6 @@ float view (optionally in µV, exactly like the waveform µV view).
 struct SpectrumResult { uint32_t bins; double rate_hz; double bin_hz; };
 SpectrumResult spectrum(float* const* out);   // out[c] holds >= spectrum_bins() floats
 uint32_t       spectrum_bins() const;          // window_len/2 + 1, or 0 if disabled
-double         estimated_rate_hz() const;       // effective rate (ClockModel)
 ```
 
 - **On-demand, not continuous.** `spectrum()` reads the newest `window_len` samples from
@@ -159,8 +158,8 @@ double         estimated_rate_hz() const;       // effective rate (ClockModel)
   scratch is allocated and `spectrum()` returns `bins == 0`. The default stream is
   byte-identical to the decode+ring engine.
 - **Bins & frequency axis.** `bins = window_len/2 + 1` (real input → one-sided). Bin `k`
-  is centered at `k * bin_hz`, where `bin_hz = rate_hz / window_len` and
-  `rate_hz = estimated_rate_hz()` — the ClockModel effective rate (regression when
+  is centered at `k * bin_hz`, where `bin_hz = rate_hz / window_len` and `rate_hz`
+  (in `SpectrumResult`) is the ClockModel effective rate (regression when
   drift-correcting, else nominal). The device-clock µs trailer is *not* used here (it is
   non-authoritative; see `CLOCK_MODEL.md`). Returns `bins == 0` if fewer than
   `window_len` samples exist yet, or if the producer overwrote the window mid-read
@@ -224,8 +223,8 @@ hot-path locking and contradicts the SPSC plan; determinism and throughput win.
 - **2026-07-04** — Added `spectrum()` egress: opt-in, on-demand one-sided FFT of the
   newest window into caller-provided float buffers; `SpectrumResult{bins, rate_hz,
   bin_hz}`. Config = `SpectrumConfig` (enabled/window_len/window/output/in_microvolts) in
-  the central `MudrakaConfig`. Frequency axis uses `estimated_rate_hz()`. Disabled by
-  default. Also exposed `estimated_rate_hz()` / `spectrum_bins()`.
+  the central `MudrakaConfig`. Frequency axis uses the ClockModel effective rate
+  (`SpectrumResult::rate_hz`). Disabled by default. Also exposed `spectrum_bins()`.
 - **2026-07-04** — Added float µV views `pull_uv` / `latest_uv` / `envelope_uv`
   (`count × StreamProfile.scale[c]`), sibling to the int32 `pull`/`latest`/`envelope`. No
   new config (reuses `scale`); counts remain the source of truth. Bindings: nanobind

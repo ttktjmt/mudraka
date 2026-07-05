@@ -155,7 +155,6 @@ NB_MODULE(_core, m) {
           },
           nb::arg("out"))
       .def("spectrum_bins", &MudrakaStream::spectrum_bins)
-      .def("estimated_rate_hz", &MudrakaStream::estimated_rate_hz)
       .def("stats", &MudrakaStream::stats)
       .def("head", &MudrakaStream::head)
       .def("channels", &MudrakaStream::channels)
