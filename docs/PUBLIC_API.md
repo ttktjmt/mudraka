@@ -110,6 +110,83 @@ PullResult pull(cursor, dst_u, dst_m, dst_r, max);
 bucket count M (≈ pixel columns), returns per-channel per-bucket `(min, max)` into
 caller-provided buffers. For waveform rendering without shipping every sample.
 
+### µV views: `pull_uv` / `latest_uv` / `envelope_uv` (decision 2026-07-04)
+
+Float, physical-unit (µV) counterparts of `pull`/`latest`/`envelope`. The ring stays a
+pure int32 store (counts are the source of truth); these apply the per-channel gain
+`count × StreamProfile.scale[c]` during copy-out (single pass, no scratch) and write
+`float32` into caller buffers — the same derived-view philosophy as the spectrum's
+`in_microvolts` and the docs' "µV is a derived view".
+
+```
+PullResult pull_uv (cursor, float* const* dst, max);   // = pull, but count*scale (µV)
+PullResult latest_uv(float* const* dst, n);
+uint32_t   envelope_uv(from, to, buckets, float* const* mins, float* const* maxs);
+```
+
+- **No extra configuration.** The conversion reuses the existing `StreamProfile.scale`
+  (µV/count, per-channel) — no new field. sEMG is zero-centered, so a pure gain (no
+  offset) is the correct model. Channels beyond the configured `scale` use gain 1.0.
+- **Accuracy caveat.** The default `scale = 0.035 µV/count` is a **provisional,
+  unverified seed** (`config.hpp`). These APIs faithfully return `count × scale`; whether
+  the µV is physically true depends on calibrating that constant — a data question, not
+  an API one. Swap the `scale` in config once a calibrated value is known.
+- **Bindings.** nanobind `pull_uv_into` / `latest_uv_into` / `envelope_uv_into` (float32
+  ndarrays); embind `pullUvInto` (float32 via `HEAPF32`).
+
+## Exit: `spectrum` (frequency-domain view, opt-in)
+
+**Decision (2026-07-04): an opt-in, on-demand one-sided FFT egress, sibling to
+`envelope`.** The one deliberate crossing of the "no layer-B compute" line
+(`CONTEXT.md`): spectral extraction is common to every consumer, so it is computed once
+in the shared core. int32 counts stay the source of truth; the spectrum is a derived
+float view (optionally in µV, exactly like the waveform µV view).
+
+```
+// consumer thread; nothing runs until called
+struct SpectrumResult { uint32_t bins; double rate_hz; double bin_hz; };
+SpectrumResult spectrum(float* const* out);   // out[c] holds >= spectrum_bins() floats
+uint32_t       spectrum_bins() const;          // window_len/2 + 1, or 0 if disabled
+```
+
+- **On-demand, not continuous.** `spectrum()` reads the newest `window_len` samples from
+  the ring (like `latest`), applies the window taper, runs the FFT, and copies the
+  one-sided result into caller-provided per-channel float buffers. It computes **nothing**
+  until called — the `feed()` hot path and the no-threads / SPSC rules are untouched
+  (`spectrum()` is a consumer-thread call, like `pull`/`envelope`).
+- **Opt-in.** Disabled by default (`MudrakaConfig::spectrum.enabled = false`): no FFT
+  scratch is allocated and `spectrum()` returns `bins == 0`. The default stream is
+  byte-identical to the decode+ring engine.
+- **Bins & frequency axis.** `bins = window_len/2 + 1` (real input → one-sided). Bin `k`
+  is centered at `k * bin_hz`, where `bin_hz = rate_hz / window_len` and `rate_hz`
+  (in `SpectrumResult`) is the ClockModel effective rate (regression when
+  drift-correcting, else nominal). The device-clock µs trailer is *not* used here (it is
+  non-authoritative; see `CLOCK_MODEL.md`). Returns `bins == 0` if fewer than
+  `window_len` samples exist yet, or if the producer overwrote the window mid-read
+  (caller retries).
+- **Config (all in the central `MudrakaConfig`, changeable like any tunable):**
+
+```cpp
+enum class WindowFn { none, hann, hamming };
+enum class SpectrumOutput { magnitude, power, db };
+struct SpectrumConfig {
+  bool           enabled       = false;   // opt-in
+  uint32_t       window_len    = 512;     // rounded DOWN to a power of two
+  WindowFn       window        = WindowFn::hann;
+  SpectrumOutput output        = SpectrumOutput::magnitude; // amplitude | amplitude^2 | dB
+  bool           in_microvolts = true;    // apply per-channel scale (µV); false = counts
+};
+```
+
+- **Amplitude convention.** `magnitude` is the one-sided amplitude spectrum (interior
+  bins folded ×2; DC/Nyquist ×1), normalized by the window-coefficient sum, so a pure
+  tone reads its true amplitude. `power = amplitude²`; `db = 20·log10(amplitude)` floored
+  to avoid −∞.
+
+> **Nyquist note.** At the Mudra Link's ~834 Hz the usable band tops out at ~417 Hz; the
+> upper sEMG band is already clipped by the sample rate. The informative content sits in
+> ~20–250 Hz (e.g. median-frequency fatigue estimates). This bounds what the view can show.
+
 ## Threading contract (decision 2026-06-25)
 
 Callers must honor a strict **SPSC** contract; mudraka spawns **no threads of its
@@ -143,6 +220,15 @@ hot-path locking and contradicts the SPSC plan; determinism and throughput win.
 - **2026-06-25** — Exit = cursor-based `pull` primitive (+ `latest(N)` helper) and
   ranged min/max `envelope`; copy-out into caller-provided buffers (no ring views);
   loss reported via `PullResult::lost`.
+- **2026-07-04** — Added `spectrum()` egress: opt-in, on-demand one-sided FFT of the
+  newest window into caller-provided float buffers; `SpectrumResult{bins, rate_hz,
+  bin_hz}`. Config = `SpectrumConfig` (enabled/window_len/window/output/in_microvolts) in
+  the central `MudrakaConfig`. Frequency axis uses the ClockModel effective rate
+  (`SpectrumResult::rate_hz`). Disabled by default. Also exposed `spectrum_bins()`.
+- **2026-07-04** — Added float µV views `pull_uv` / `latest_uv` / `envelope_uv`
+  (`count × StreamProfile.scale[c]`), sibling to the int32 `pull`/`latest`/`envelope`. No
+  new config (reuses `scale`); counts remain the source of truth. Bindings: nanobind
+  `*_uv_into`, embind `pullUvInto`.
 - **2026-06-25** — Strict SPSC threading contract; mudraka spawns no threads; no
   hot-path locks; not reentrant (UB by contract); lifecycle ops require quiescence.
 - **2026-06-25** — `StreamProfile` is N-channel (Mudra default 3) with

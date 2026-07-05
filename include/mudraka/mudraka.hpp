@@ -8,6 +8,7 @@
 #include "mudraka/mudra_decoder.hpp"
 #include "mudraka/ring_buffer.hpp"
 #include "mudraka/sample_sink.hpp"
+#include "mudraka/spectrum.hpp"
 #include "mudraka/stream.hpp"
 
 namespace mudraka {

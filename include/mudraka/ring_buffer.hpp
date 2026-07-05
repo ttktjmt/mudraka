@@ -32,10 +32,20 @@ class RingBuffer {
   // buffers dst[0..channels) (each at least `max` long).
   ReadResult read(uint64_t cursor, int32_t* const* dst, uint64_t max) const noexcept;
 
+  // As read(), but writes float `sample * gain[c]` (single pass, no scratch). `gain`
+  // has one entry per channel (e.g. µV/count); the ring stays a pure int32 store and
+  // just applies the per-channel multiplier during copy-out.
+  ReadResult read_scaled(uint64_t cursor, float* const* dst, uint64_t max,
+                         const double* gain) const noexcept;
+
   // Min/max decimation over absolute [from, to) into `buckets` per-channel buckets.
   // Returns the number of buckets actually filled.
   uint32_t envelope(uint64_t from, uint64_t to, uint32_t buckets, int32_t* const* mins,
                     int32_t* const* maxs) const noexcept;
+
+  // As envelope(), but min/max computed on `sample * gain[c]` into float buckets.
+  uint32_t envelope_scaled(uint64_t from, uint64_t to, uint32_t buckets, float* const* mins,
+                           float* const* maxs, const double* gain) const noexcept;
 
  private:
   uint32_t channels_;

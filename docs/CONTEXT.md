@@ -48,9 +48,23 @@ internals are not designed in this effort.
 
 **Explicitly NOT in scope (mudraka never does):**
 - **No transport.** No BLE, no LSL, no Web Bluetooth — bytes come in via `feed()`.
-- **No layer-B compute.** No normalization to −1..+1, no RMS, no frequency, no
+- **No layer-B compute** *as a default* — no normalization to −1..+1, no RMS, no
   neural inference, no µV scaling baked in (µV is a *derived* view using per-channel
   `scale`; the int32 counts remain the source of truth — mudraka never rounds them).
+
+**One deliberate exception — the opt-in frequency-domain view (2026-07-04).** The
+`spectrum()` egress computes a one-sided FFT of the newest window *on demand* (see
+`PUBLIC_API.md`). It is admitted across the "no layer-B" line for three reasons: (1)
+spectral extraction is a near-universal sEMG requirement that **every** consumer wants
+(mudra-web-viewer for display, future mudra-lsl for fatigue/gesture features), so
+computing it once in the shared C++ core beats re-implementing it per sibling; (2) it
+stays true to the core's identity — int32 counts remain the source of truth and the
+float spectrum is a *derived view*, exactly like the µV waveform; (3) it does not
+compromise the engine — it is **OFF by default** (zero cost, byte-identical default
+stream), **on-demand** (nothing runs until a consumer calls it, so the `feed()` hot
+path and the no-threads rule are untouched), and it is the natural sibling of the
+existing `envelope()` drawing-decimation egress. This exception is scoped to the FFT
+view; RMS/normalization/inference remain out.
 
 ## Device models
 
@@ -100,3 +114,9 @@ mudraka/
 
 - **2026-06-25** — Polyrepo; this repo = mudraka only; siblings consume published
   artifacts. Source layout above adopted.
+- **2026-07-04** — **Frequency-domain view admitted into the core** as the single,
+  deliberate exception to "no layer-B compute": an **opt-in, on-demand** `spectrum()`
+  egress (one-sided FFT of the newest window), sibling to `envelope()`. OFF by default;
+  int32 counts stay the source of truth (spectrum is a derived float view). Rationale:
+  common to all consumers, cheaper to compute once in the shared core, no engine
+  compromise. RMS/normalization/inference remain out of scope.
