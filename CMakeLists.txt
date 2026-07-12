@@ -17,7 +17,9 @@ option(MUDRAKA_BUILD_WASM   "Build the Emscripten/embind module" OFF)
 # The single source of truth, reused by every target (this is what makes the
 # native/python/wasm decode-parity guarantee meaningful).
 add_library(mudraka_core
+  src/decode_interleaved.cpp
   src/mudra_decoder.cpp
+  src/imu_decoder.cpp
   src/ring_buffer.cpp
   src/clock_model.cpp
   src/spectrum.cpp

@@ -18,11 +18,19 @@ using namespace mudraka;
 
 namespace {
 
+// decoder_kind: 0 = SNC (3-ch sEMG), 1 = IMU (6-DoF).
+std::unique_ptr<IDecoder> make_decoder(int decoder_kind) {
+  if (decoder_kind == 1) return std::make_unique<ImuDecoder>();
+  return std::make_unique<MudraDecoder>();
+}
+
 class StreamWrap {
  public:
-  explicit StreamWrap(const MudrakaConfig& cfg)
+  explicit StreamWrap(const MudrakaConfig& cfg) : StreamWrap(cfg, 0) {}
+
+  StreamWrap(const MudrakaConfig& cfg, int decoder_kind)
       : ch_(cfg.profile.channels),
-        s_(std::make_unique<MudrakaStream>(cfg, std::make_unique<MudraDecoder>())) {}
+        s_(std::make_unique<MudrakaStream>(cfg, make_decoder(decoder_kind))) {}
 
   // data: a JS Uint8Array (one notification payload).
   double feed(val data, double recv_time) {
@@ -100,6 +108,14 @@ MudrakaConfig make_config(uint32_t channels, double nominal_rate_hz, uint32_t ri
   return c;
 }
 
+// Preset config for the IMU stream (6-DoF, ~100 Hz); construct Stream with decoderKind 1.
+MudrakaConfig make_imu_config(uint32_t ring_seconds) {
+  MudrakaConfig c;
+  c.profile = imu_profile();
+  c.ring_seconds = ring_seconds;
+  return c;
+}
+
 // Opt into the frequency-domain view on an existing config. window/output are the
 // WindowFn / SpectrumOutput enum ordinals (0=none/magnitude, ...).
 void enable_spectrum(MudrakaConfig& c, uint32_t window_len, int window, int output,
@@ -116,10 +132,12 @@ void enable_spectrum(MudrakaConfig& c, uint32_t window_len, int window, int outp
 EMSCRIPTEN_BINDINGS(mudraka) {
   class_<MudrakaConfig>("Config").constructor<>();
   function("makeConfig", &make_config);
+  function("makeImuConfig", &make_imu_config);
   function("enableSpectrum", &enable_spectrum);
 
   class_<StreamWrap>("Stream")
       .constructor<const MudrakaConfig&>()
+      .constructor<const MudrakaConfig&, int>()
       .function("feed", &StreamWrap::feed)
       .function("pullInto", &StreamWrap::pull_into)
       .function("pullUvInto", &StreamWrap::pull_uv_into)

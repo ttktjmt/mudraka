@@ -5,6 +5,7 @@
 #include "mudraka/config.hpp"
 #include "mudraka/decoder.hpp"
 #include "mudraka/diagnostics.hpp"
+#include "mudraka/imu_decoder.hpp"
 #include "mudraka/mudra_decoder.hpp"
 #include "mudraka/ring_buffer.hpp"
 #include "mudraka/sample_sink.hpp"
