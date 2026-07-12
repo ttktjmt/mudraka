@@ -4,6 +4,8 @@
 // caller-provided (channels x N) int32 numpy arrays (C-contiguous, so each row is a
 // channel and dst[c] is contiguous). Native lifetime is RAII (GC'd Python object).
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 
 #include <nanobind/nanobind.h>
@@ -45,6 +47,9 @@ NB_MODULE(_core, m) {
       .def_rw("scale", &StreamProfile::scale)
       .def_rw("unit", &StreamProfile::unit);
 
+  // Preset profile for the IMU stream (6-DoF, ~100 Hz); pair with decoder="imu".
+  m.def("imu_profile", &imu_profile);
+
   nb::enum_<WindowFn>(m, "WindowFn")
       .value("none", WindowFn::none)
       .value("hann", WindowFn::hann)
@@ -80,10 +85,21 @@ NB_MODULE(_core, m) {
       .def_ro("estimated_rate_hz", &Stats::estimated_rate_hz);
 
   nb::class_<MudrakaStream>(m, "Stream")
-      .def("__init__",
-           [](MudrakaStream* self, const MudrakaConfig& cfg) {
-             new (self) MudrakaStream(cfg, std::make_unique<MudraDecoder>());
-           })
+      // decoder selects the IDecoder: "snc" (default, 3-ch sEMG) or "imu" (6-DoF IMU).
+      .def(
+          "__init__",
+          [](MudrakaStream* self, const MudrakaConfig& cfg, const std::string& decoder) {
+            std::unique_ptr<IDecoder> d;
+            if (decoder == "imu") {
+              d = std::make_unique<ImuDecoder>();
+            } else if (decoder == "snc") {
+              d = std::make_unique<MudraDecoder>();
+            } else {
+              throw std::invalid_argument("decoder must be \"snc\" or \"imu\", got: " + decoder);
+            }
+            new (self) MudrakaStream(cfg, std::move(d));
+          },
+          nb::arg("config"), nb::arg("decoder") = "snc")
       // feed one BLE notification; returns samples written (0 if malformed).
       .def(
           "feed",

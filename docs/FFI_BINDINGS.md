@@ -29,6 +29,19 @@ Chosen over pybind11.
 
 The WASM boundary uses **Embind** (independent of this Python choice).
 
+## Selecting a decoder — SNC vs IMU
+
+One `Stream` drives one signal (one `IDecoder`, one rate, one ring). SNC and IMU
+run as **separate streams**, one per modality (issue #2).
+
+- **Python**: `Stream(config, decoder="snc")` (default) or `Stream(config, decoder="imu")`.
+  For IMU, set `config.profile = mudraka.imu_profile()` (6-DoF, ~100 Hz, int16 counts).
+- **WASM**: `new Module.Stream(config)` (SNC) or `new Module.Stream(config, 1)` (IMU);
+  build the IMU config with `Module.makeImuConfig(ringSeconds)`.
+
+IMU counts are the source of truth; the layer-B m/s² (accel) / deg/s (gyro) conversion
+is unverified, so `imu_profile()` ships `scale = 1.0` / `unit = "count"` (see `CONTEXT.md`).
+
 ## Marshaling, ownership, lifetime (decision 2026-06-25)
 
 Symmetric contract across both boundaries.

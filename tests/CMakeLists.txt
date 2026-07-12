@@ -16,6 +16,7 @@ FetchContent_MakeAvailable(doctest nlohmann_json)
 add_executable(mudraka_tests
   test_main.cpp
   test_decoder.cpp
+  test_imu_decoder.cpp
   test_ring_buffer.cpp
   test_clock_model.cpp
   test_stream.cpp

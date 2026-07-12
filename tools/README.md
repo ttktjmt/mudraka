@@ -92,6 +92,62 @@ for c in rest strong_contraction nerve_ulnar nerve_median nerve_radial; do
 done
 ```
 
+### Capturing IMU (6-DoF) — for the IMU decoder (issue #2)
+
+Same tool, different `--enable`. The IMU decoder's layout is currently confirmed only
+against the spec's byte examples, **not against real device output** — these captures
+are the oracle that closes that gap (mirrors how SNC was confirmed).
+
+1. Same setup (band on, venv active).
+2. Enable **both** accel and gyro, on the **actual target OS** (routing differs — see
+   the platform note below):
+   ```sh
+   python tools/capture_session.py --enable imu_acc --enable imu_gyro \
+       --condition rest --hand right --duration 30 \
+       --out fixtures/sessions/imu_rest
+   ```
+3. **Perform the condition** while recording (see the matrix below).
+4. **Verify**: `python tools/inspect_capture.py fixtures/sessions/imu_rest` — expect
+   frames on `0xfff5` (or on COMMAND `0xfff1` tag `0x70` on macOS; see below).
+
+#### The IMU coverage matrix to capture
+Isolate sign and each axis so a wrong axis order / endianness / sample width cannot
+coincidentally match (same rationale as the SNC nerve-separation matrix):
+
+| condition | what to do | isolates |
+|-----------|-----------|----------|
+| `rest` | band flat and still on a table | gravity sign (accel Z ≈ +1 g, gyro ≈ 0) |
+| `rotate_x` / `rotate_y` / `rotate_z` | slow full rotation about each axis in turn | each gyro channel |
+| `translate` | firm linear shakes along each axis in turn | each accel channel |
+| `mixed` | free hand motion | cross-axis, realistic |
+
+```sh
+for c in rest rotate_x rotate_y rotate_z translate mixed; do
+  python tools/capture_session.py --enable imu_acc --enable imu_gyro \
+      --condition "$c" --hand right --duration 20 --out "fixtures/sessions/imu_$c"
+  echo "captured $c — reposition, then press Enter"; read
+done
+```
+
+> **Platform routing (critical for IMU).** On Android-class hosts (MTU 247) IMU arrives
+> on `0xfff5` as **int16×6**. On macOS it routes via COMMAND `0xfff1` **tag `0x70`** as
+> **int32×6** (`../docs/MUDRA_LINK_SIGNAL_SPEC.md` §5.3). These are different wire
+> layouts for the same signal, so **capture on every OS mudra-lsl will run on** — one
+> `imu_*` set per target platform (note the OS via `--note`, and `meta.platform` records it).
+
+### Capturing discrete events (gesture / pressure / navigation / button) — for issue #3
+
+Also the same tool. These are sparse COMMAND-channel events, elicited by *doing* them:
+```sh
+python tools/capture_session.py --enable gestures --enable pressure --enable navigation \
+    --condition gestures_all --hand right --duration 60 --out fixtures/sessions/events_gestures
+```
+Then, during the 60 s, perform each event type deliberately and **write down the order
+you performed them** (in `--note` or a scratch file) — that hand-labeled sequence is the
+ground truth the event decoder (#3) is checked against, since these events carry no
+regular timing. Cover: every gesture ID at least once, a pressure sweep 0→100→0, all
+navigation directions + a few deltas, and button press/release.
+
 ### Troubleshooting
 - **"No Mudra Link found"** — power-cycle the band, bring it close, raise
   `--scan-timeout`. On macOS, grant Bluetooth permission to your terminal app
