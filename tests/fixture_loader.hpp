@@ -12,6 +12,8 @@
 namespace fx {
 
 constexpr const char* SNC = "0000fff4-0000-1000-8000-00805f9b34fb";
+constexpr const char* IMU = "0000fff5-0000-1000-8000-00805f9b34fb";
+constexpr const char* COMMAND = "0000fff1-0000-1000-8000-00805f9b34fb";
 
 struct Frame {
   uint64_t offset = 0;
@@ -34,7 +36,25 @@ struct Session {
       if (f.dir == "rx" && f.uuid == SNC) out.push_back(f);
     return out;
   }
+
+  // IMU notification frames (device->host), in order: the dedicated 0xfff5 channel plus
+  // the macOS path where IMU rides COMMAND (0xfff1) under tag 0x70 (SIGNAL_SPEC §5.3).
+  std::vector<Frame> imu_rx() const {
+    std::vector<Frame> out;
+    for (const auto& f : frames) {
+      if (f.dir != "rx") continue;
+      if (f.uuid == IMU) out.push_back(f);
+      else if (f.uuid == COMMAND && f.len > 0 && blob[f.offset] == 0x70) out.push_back(f);
+    }
+    return out;
+  }
 };
+
+// True if a recorded session exists on disk (used to skip not-yet-captured fixtures).
+inline bool has_fixture(const std::string& name) {
+  const std::string dir = std::string(MUDRAKA_FIXTURE_DIR) + "/sessions/" + name;
+  return std::ifstream(dir + "/capture.bin", std::ios::binary).good();
+}
 
 inline std::vector<uint8_t> read_bytes(const std::string& path) {
   std::ifstream f(path, std::ios::binary);

@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include "fixture_loader.hpp"
+#include "mudraka/imu_decoder.hpp"
 #include "mudraka/mudra_decoder.hpp"
 
 using nlohmann::json;
@@ -79,6 +80,55 @@ std::vector<Note> read_golden(const std::string& name) {
 
 const char* kFixtures[] = {"16bit_rest", "24bit_rest", "24bit_strong_contraction"};
 
+// --- IMU parity (issue #2) -------------------------------------------------------------
+// Same golden discipline as SNC, minus the device-clock trailer (IMU carries none): one
+// object per notification, {"samples": [[ax,ay,az,gx,gy,gz], ...]}. Skips any fixture not
+// yet recorded (see tools/README.md), so this is inert until real IMU captures land.
+
+const char* kImuFixtures[] = {"imu_rest",   "imu_rotate_x", "imu_rotate_y",
+                              "imu_rotate_z", "imu_translate", "imu_mixed"};
+
+using ImuNotes = std::vector<std::vector<std::vector<int32_t>>>;  // notifications x samples x 6
+
+ImuNotes decode_imu_reference(const std::string& name) {
+  const auto sess = fx::load(name);
+  const auto frames = sess.imu_rx();
+  // Transport picks the layout: COMMAND-0x70 (macOS) = int32x6 after a 5-byte header;
+  // otherwise the 0xfff5 int16x6 form.
+  mudraka::ImuLayout layout;
+  if (!frames.empty() && frames.front().uuid == fx::COMMAND) {
+    layout.bits_per_sample = 32;
+    layout.header_bytes = 5;
+  }
+  mudraka::ImuDecoder dec(layout);
+  ImuNotes out;
+  for (const auto& f : frames) {
+    VecSink sink(6);
+    const auto r = dec.decode(sess.payload(f), f.len, f.t_mono_ns / 1e9, sink);
+    REQUIRE(r.status == mudraka::DecodeStatus::ok);
+    out.push_back(std::move(sink.rows));
+  }
+  return out;
+}
+
+void write_imu_golden(const std::string& name, const ImuNotes& notes) {
+  std::ofstream f(golden_path(name));
+  for (const auto& n : notes) f << json{{"samples", n}}.dump() << '\n';
+}
+
+ImuNotes read_imu_golden(const std::string& name) {
+  std::ifstream f(golden_path(name));
+  REQUIRE_MESSAGE(f.good(), "missing golden: " << golden_path(name)
+                                               << " (regen with MUDRAKA_REGEN_GOLDEN=1)");
+  ImuNotes out;
+  std::string line;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    out.push_back(json::parse(line).at("samples").get<std::vector<std::vector<int32_t>>>());
+  }
+  return out;
+}
+
 }  // namespace
 
 TEST_CASE("native decode matches the committed golden (bit-exact)") {
@@ -98,4 +148,27 @@ TEST_CASE("native decode matches the committed golden (bit-exact)") {
       CHECK(got[i].samples == want[i].samples);
     }
   }
+}
+
+TEST_CASE("native IMU decode matches the committed golden (bit-exact)") {
+  const bool regen = std::getenv("MUDRAKA_REGEN_GOLDEN") != nullptr;
+  int ran = 0;
+  for (const char* name : kImuFixtures) {
+    if (!fx::has_fixture(name)) {
+      MESSAGE("skip (not captured yet): " << std::string(name));
+      continue;
+    }
+    ++ran;
+    const auto got = decode_imu_reference(name);
+    if (regen) {
+      write_imu_golden(name, got);
+      MESSAGE("regenerated IMU golden: " << std::string(name) << " (" << got.size()
+                                         << " notifications)");
+      continue;
+    }
+    const auto want = read_imu_golden(name);
+    REQUIRE(got.size() == want.size());
+    for (size_t i = 0; i < got.size(); ++i) CHECK(got[i] == want[i]);
+  }
+  if (ran == 0) MESSAGE("no IMU fixtures present yet — see tools/README.md (IMU capture)");
 }
